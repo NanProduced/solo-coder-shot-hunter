@@ -2,7 +2,7 @@ import { ImageMetadata, ImageWithSimilarity, SearchQuery, SearchResult } from '@
 import { getSearchConfig } from '@/lib/config';
 import { searchPexels } from './pexels';
 import { searchUnsplash } from './unsplash';
-import { buildSearchQuery } from './query-parser';
+import { buildSearchQuery, createFallbackQuery } from './query-parser';
 import { calculateSimilarity, deduplicateImages, filterImages } from './similarity';
 
 export interface SearchOptions {
@@ -13,6 +13,22 @@ export interface SearchOptions {
   minHeight?: number;
   usePexels?: boolean;
   useUnsplash?: boolean;
+}
+
+function ensureValidQuery(query: SearchQuery, originalUserQuery: string): SearchQuery {
+  if (!query.optimizedQuery || !query.optimizedQuery.trim()) {
+    console.warn('optimizedQuery is empty, using fallback');
+    const fallback = createFallbackQuery(originalUserQuery);
+    return {
+      originalQuery: query.originalQuery,
+      optimizedQuery: fallback.optimizedQuery,
+      keywords: fallback.keywords,
+      style: query.style,
+      orientation: query.orientation,
+      color: query.color,
+    };
+  }
+  return query;
 }
 
 export async function searchImages(
@@ -26,7 +42,10 @@ export async function searchImages(
   const minWidth = options.minWidth || config.minWidth;
   const minHeight = options.minHeight || config.minHeight;
   
-  const searchQuery = await buildSearchQuery(options.query);
+  const searchQuery = ensureValidQuery(
+    await buildSearchQuery(options.query),
+    options.query
+  );
   
   const pexelsPromise = options.usePexels !== false
     ? searchPexels(searchQuery.optimizedQuery, {
@@ -108,7 +127,10 @@ export async function searchWithProgress(
   onProgress({ stage: 'parsing', message: 'AI正在理解您的搜索需求...' });
   
   const config = getSearchConfig();
-  const searchQuery = await buildSearchQuery(options.query);
+  const searchQuery = ensureValidQuery(
+    await buildSearchQuery(options.query),
+    options.query
+  );
   
   onProgress({ stage: 'searching', message: `正在搜索 ${searchQuery.optimizedQuery} 相关图片...` });
   

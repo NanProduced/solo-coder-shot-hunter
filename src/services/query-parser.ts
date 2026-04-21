@@ -33,6 +33,46 @@ export interface ParsedQuery {
   color: string | null;
 }
 
+export function isValidParsedQuery(
+  result: unknown
+): result is ParsedQuery {
+  if (!result || typeof result !== 'object') {
+    return false;
+  }
+  
+  const obj = result as Record<string, unknown>;
+  
+  if (typeof obj.optimizedQuery !== 'string' || !obj.optimizedQuery.trim()) {
+    return false;
+  }
+  
+  if (!Array.isArray(obj.keywords)) {
+    return false;
+  }
+  
+  return true;
+}
+
+export function createFallbackQuery(userQuery: string): ParsedQuery {
+  const translated = translateToEnglish(userQuery);
+  
+  const keywords: string[] = [];
+  if (translated) {
+    keywords.push(...translated.split(/[\s,，。！？]+/).filter(Boolean));
+  }
+  if (keywords.length === 0) {
+    keywords.push('image', 'photo');
+  }
+  
+  return {
+    optimizedQuery: translated || userQuery,
+    keywords,
+    style: null,
+    orientation: null,
+    color: null,
+  };
+}
+
 export async function parseQueryWithLLM(
   userQuery: string
 ): Promise<ParsedQuery> {
@@ -49,16 +89,15 @@ export async function parseQueryWithLLM(
       0.1
     );
     
-    return result;
+    if (isValidParsedQuery(result)) {
+      return result;
+    }
+    
+    console.warn('LLM returned invalid parsed query, using fallback', result);
+    return createFallbackQuery(userQuery);
   } catch (error) {
-    console.error('LLM query parsing failed:', error);
-    return {
-      optimizedQuery: translateToEnglish(userQuery),
-      keywords: userQuery.split(/[\s,，。！？]+/).filter(Boolean),
-      style: null,
-      orientation: null,
-      color: null,
-    };
+    console.error('LLM query parsing failed, using fallback:', error);
+    return createFallbackQuery(userQuery);
   }
 }
 

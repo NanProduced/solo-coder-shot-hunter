@@ -40,6 +40,48 @@ export async function generateText(
   return response.choices[0]?.message?.content || '';
 }
 
+export function extractJSON(content: string): string {
+  if (!content) {
+    return '{}';
+  }
+  
+  const thinkPattern = /<think>[\s\S]*?<\/think>/g;
+  let cleaned = content.replace(thinkPattern, '').trim();
+  
+  const jsonStart = cleaned.indexOf('{');
+  const jsonEnd = cleaned.lastIndexOf('}');
+  
+  if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+    cleaned = cleaned.substring(jsonStart, jsonEnd + 1);
+  }
+  
+  const backtickPattern = /```(?:json)?\s*([\s\S]*?)\s*```/;
+  const backtickMatch = cleaned.match(backtickPattern);
+  if (backtickMatch && backtickMatch[1]) {
+    cleaned = backtickMatch[1].trim();
+  }
+  
+  return cleaned;
+}
+
+export function safeJSONParse<T>(content: string, fallback: T): T {
+  try {
+    return JSON.parse(content) as T;
+  } catch (e) {
+    console.warn('JSON parse failed, trying to extract...', e);
+    
+    const extracted = extractJSON(content);
+    try {
+      return JSON.parse(extracted) as T;
+    } catch (e2) {
+      console.error('Failed to parse JSON even after extraction:', e2);
+      console.error('Original content:', content);
+      console.error('Extracted content:', extracted);
+      return fallback;
+    }
+  }
+}
+
 export async function generateJSON<T>(
   systemPrompt: string,
   userMessage: string,
@@ -48,19 +90,42 @@ export async function generateJSON<T>(
   const client = createLLMClient();
   const config = getLLMConfig();
   
-  const response = await client.chat.completions.create({
-    model: config.model,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userMessage },
-    ],
-    temperature,
-    max_tokens: 2000,
-    response_format: { type: 'json_object' },
-  });
-  
-  const content = response.choices[0]?.message?.content || '{}';
-  return JSON.parse(content) as T;
+  try {
+    const response = await client.chat.completions.create({
+      model: config.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userMessage },
+      ],
+      temperature,
+      max_tokens: 2000,
+      response_format: { type: 'json_object' },
+    });
+    
+    const content = response.choices[0]?.message?.content || '{}';
+    
+    return safeJSONParse(content, {} as T);
+  } catch (error) {
+    console.error('generateJSON failed:', error);
+    
+    try {
+      const response = await client.chat.completions.create({
+        model: config.model,
+        messages: [
+          { role: 'system', content: systemPrompt + '\n\n重要：你的回复必须只包含有效的JSON，不要包含任何其他文字、思考过程或标签。' },
+          { role: 'user', content: userMessage },
+        ],
+        temperature,
+        max_tokens: 2000,
+      });
+      
+      const content = response.choices[0]?.message?.content || '{}';
+      return safeJSONParse(content, {} as T);
+    } catch (error2) {
+      console.error('generateJSON fallback also failed:', error2);
+      throw error2;
+    }
+  }
 }
 
 export async function createEmbedding(text: string): Promise<number[]> {
